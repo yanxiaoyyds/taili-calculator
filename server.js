@@ -1,13 +1,61 @@
+require('dotenv').config({ path: __dirname + '/.env' });
 const express = require('express');
 const path = require('path');
 const multer = require('multer');
 const fs = require('fs');
+const mongoose = require('mongoose');
 require('dotenv').config();
 
-// 引入文件数据库
-const { Allocation, Submission } = require('./db');
-
 const app = express();
+
+// 连接 MongoDB
+// 修改这行
+const MONGODB_URI = process.env.MONGODB_URI;
+
+// 添加连接选项
+mongoose.connect(MONGODB_URI, {
+    useNewUrlParser: true,
+    useUnifiedTopology: true,
+    serverSelectionTimeoutMS: 5000, // 5秒超时
+    socketTimeoutMS: 45000, // 45秒
+}).then(() => {
+    console.log('MongoDB connected successfully');
+}).catch(err => {
+    console.error('MongoDB connection error:', err);
+});
+
+// 定义 Schema
+const allocationSchema = new mongoose.Schema({
+    group_text: String,
+    productCode: String,
+    allocations: [{
+        cn: String,
+        quantity: Number
+    }],
+    createdAt: { type: Date, default: Date.now },
+    updatedAt: { type: Date, default: Date.now }
+});
+
+const submissionSchema = new mongoose.Schema({
+    cn: String,
+    group_text: String,
+    pushType: String,
+    pushDetails: [{
+        productCode: String,
+        quantity: Number
+    }],
+    selfColdDetails: [{
+        productCode: String,
+        quantity: Number
+    }],
+    pushImages: [String],
+    selfColdImages: [String],
+    status: { type: String, default: '待审核' },
+    createdAt: { type: Date, default: Date.now }
+});
+
+const Allocation = mongoose.model('Allocation', allocationSchema);
+const Submission = mongoose.model('Submission', submissionSchema);
 
 // 中间件配置
 app.use(express.json());
@@ -20,7 +68,7 @@ if (!fs.existsSync(uploadDir)) {
     fs.mkdirSync(uploadDir, { recursive: true });
 }
 
-// 配置文件上传（修改为支持多图）
+// 配置文件上传
 const storage = multer.diskStorage({
     destination: function (req, file, cb) {
         cb(null, uploadDir)
@@ -33,7 +81,7 @@ const storage = multer.diskStorage({
 
 const upload = multer({
     storage: storage,
-    limits: { fileSize: 5 * 1024 * 1024 } // 单个文件限制5MB
+    limits: { fileSize: 5 * 1024 * 1024 }
 });
 
 // 捆率映射
@@ -53,13 +101,7 @@ function calculateFinalBundles(member, allocations) {
     var memberAllocations = [];
     for (var i = 0; i < allocations.length; i++) {
         var alloc = allocations[i];
-
-        // 确保 allocations 是数组
         var allocList = alloc.allocations;
-        if (!Array.isArray(allocList)) {
-            console.log('警告: allocations 不是数组', allocList);
-            continue;
-        }
 
         for (var j = 0; j < allocList.length; j++) {
             if (allocList[j].cn === member.cn &&
@@ -133,17 +175,16 @@ function calculateFinalBundles(member, allocations) {
 
 // ============= API路由 =============
 
-// 修改团员提交接口，支持多图
+// 团员提交
 app.post('/api/submit', upload.fields([
-    { name: 'pushImages', maxCount: 10 },      // 推车图最多10张
-    { name: 'selfColdImages', maxCount: 10 }    // 自带冷图最多10张
-]), function(req, res) {
+    { name: 'pushImages', maxCount: 10 },
+    { name: 'selfColdImages', maxCount: 10 }
+]), async function(req, res) {
     try {
         var cn = req.body.cn;
         var group = req.body.group;
         var pushType = req.body.pushType;
 
-        // 解析推车明细
         var pushDetails = [];
         if (req.body.pushProductCode) {
             if (Array.isArray(req.body.pushProductCode)) {
@@ -163,7 +204,6 @@ app.post('/api/submit', upload.fields([
             }
         }
 
-        // 解析自带冷明细
         var selfColdDetails = [];
         if (req.body.coldProductCode) {
             if (Array.isArray(req.body.coldProductCode)) {
@@ -184,9 +224,11 @@ app.post('/api/submit', upload.fields([
         }
 
         // 将之前的待审核/已通过提交标记为历史
-        Submission.markHistory(cn, group);
+        await Submission.updateMany(
+            { cn: cn, group_text: group, status: { $in: ['待审核', '已通过'] } },
+            { status: '历史' }
+        );
 
-        // 获取上传的多张图片
         var pushImages = [];
         var selfColdImages = [];
 
@@ -199,17 +241,19 @@ app.post('/api/submit', upload.fields([
             }
         }
 
-        // 创建新提交（状态为待审核）
-        Submission.create({
+        // 创建新提交
+        const submission = new Submission({
             cn: cn,
             group_text: group,
             pushType: pushType,
             pushDetails: pushDetails,
             selfColdDetails: selfColdDetails,
-            pushImages: pushImages,        // 改为数组
-            selfColdImages: selfColdImages  // 改为数组
+            pushImages: pushImages,
+            selfColdImages: selfColdImages,
+            status: '待审核'
         });
 
+        await submission.save();
         res.json({ success: true, message: '提交成功，等待管理员审核' });
     } catch (error) {
         console.error('Error saving submission:', error);
@@ -218,9 +262,9 @@ app.post('/api/submit', upload.fields([
 });
 
 // 管理员：获取所有分配
-app.get('/api/admin/allocations', function(req, res) {
+app.get('/api/admin/allocations', async function(req, res) {
     try {
-        var allocations = Allocation.getAll();
+        const allocations = await Allocation.find().sort({ createdAt: -1 });
         res.json(allocations);
     } catch (error) {
         res.status(500).json({ error: error.message });
@@ -228,7 +272,7 @@ app.get('/api/admin/allocations', function(req, res) {
 });
 
 // 管理员：创建分配
-app.post('/api/admin/allocations', function(req, res) {
+app.post('/api/admin/allocations', async function(req, res) {
     try {
         var group = req.body.group;
         var productCode = req.body.productCode;
@@ -236,7 +280,13 @@ app.post('/api/admin/allocations', function(req, res) {
 
         console.log('收到分配:', group, productCode, allocations);
 
-        Allocation.create(group, productCode, allocations);
+        const allocation = new Allocation({
+            group_text: group,
+            productCode: productCode,
+            allocations: allocations
+        });
+
+        await allocation.save();
         res.json({ success: true, message: '分配提交成功' });
     } catch (error) {
         console.error('Allocation error:', error);
@@ -245,111 +295,74 @@ app.post('/api/admin/allocations', function(req, res) {
 });
 
 // 管理员：更新分配
-app.put('/api/admin/allocations/:id', function(req, res) {
+app.put('/api/admin/allocations/:id', async function(req, res) {
     try {
         var id = req.params.id;
         var group = req.body.group;
         var productCode = req.body.productCode;
         var allocations = req.body.allocations;
 
-        var success = Allocation.update(id, group, productCode, allocations);
+        await Allocation.findByIdAndUpdate(id, {
+            group_text: group,
+            productCode: productCode,
+            allocations: allocations,
+            updatedAt: new Date()
+        });
 
-        if (success) {
-            res.json({ success: true, message: '更新成功' });
-        } else {
-            res.status(404).json({ error: '记录不存在' });
-        }
+        res.json({ success: true, message: '更新成功' });
     } catch (error) {
         res.status(500).json({ error: error.message });
     }
 });
 
 // 管理员：删除分配
-app.delete('/api/admin/allocations/:id', function(req, res) {
+app.delete('/api/admin/allocations/:id', async function(req, res) {
     try {
         var id = req.params.id;
-
-        var success = Allocation.delete(id);
-
-        if (success) {
-            res.json({ success: true, message: '删除成功' });
-        } else {
-            res.status(404).json({ error: '记录不存在' });
-        }
+        await Allocation.findByIdAndDelete(id);
+        res.json({ success: true, message: '删除成功' });
     } catch (error) {
         res.status(500).json({ error: error.message });
     }
 });
 
-// 获取总表数据
-app.get('/api/admin/summary', function(req, res) {
+// 获取待审核提交
+app.get('/api/admin/pending-submissions', async function(req, res) {
     try {
-        var submissions = Submission.getLatest();
-        var allocations = Allocation.getAll();
-
-        console.log('总表计算:');
-        console.log('最新提交数:', submissions.length);
-        console.log('分配记录数:', allocations.length);
-
-        var summary = [];
-
-        for (var j = 0; j < submissions.length; j++) {
-            var submission = submissions[j];
-            var result = calculateFinalBundles(submission, allocations);
-
-            var allocationText = '';
-            for (var k = 0; k < result.allocations.length; k++) {
-                if (k > 0) allocationText += ', ';
-                allocationText += result.allocations[k].productCode + ':' + result.allocations[k].quantity;
-            }
-            if (allocationText === '') allocationText = '无分配';
-
-            var pushText = '';
-            for (var k = 0; k < submission.pushDetails.length; k++) {
-                if (k > 0) pushText += ', ';
-                pushText += submission.pushDetails[k].productCode + ':' + submission.pushDetails[k].quantity;
-            }
-            if (pushText === '') pushText = '无';
-
-            var coldText = '';
-            for (var k = 0; k < submission.selfColdDetails.length; k++) {
-                if (k > 0) coldText += ', ';
-                coldText += submission.selfColdDetails[k].productCode + ':' + submission.selfColdDetails[k].quantity;
-            }
-            if (coldText === '') coldText = '无';
-
-            summary.push({
-                cn: submission.cn,
-                group: submission.group_text,
-                allocations: allocationText,
-                originalBundles: result.totalOriginal,
-                pushType: submission.pushType,
-                pushDetails: pushText,
-                pushImage: submission.pushImage ? '/uploads/' + submission.pushImage : null,
-                selfColdDetails: coldText,
-                selfColdImage: submission.selfColdImage ? '/uploads/' + submission.selfColdImage : null,
-                releaseBundles: result.totalRelease,
-                finalBundles: result.finalBundles
-            });
-        }
-
-        console.log('总表返回数据:', JSON.stringify(summary));
-        res.json(summary);
+        const pending = await Submission.find({ status: '待审核' }).sort({ createdAt: -1 });
+        res.json(pending);
     } catch (error) {
-        console.error('Summary error:', error);
         res.status(500).json({ error: error.message });
     }
 });
 
-// 修改 bundle-table 中的图片显示
-app.get('/api/admin/bundle-table', function(req, res) {
+// 审核通过
+app.post('/api/admin/approve-submission/:id', async function(req, res) {
     try {
-        var allocations = Allocation.getAll();
-        var submissions = Submission.getApproved();
+        var id = req.params.id;
+        await Submission.findByIdAndUpdate(id, { status: '已通过' });
+        res.json({ success: true, message: '审核通过' });
+    } catch (error) {
+        res.status(500).json({ error: error.message });
+    }
+});
 
-        console.log('捆表计算:');
-        console.log('分配记录数:', allocations.length);
-        console.log('最新提交数:', submissions.length);
+// 拒绝提交
+app.delete('/api/admin/reject-submission/:id', async function(req, res) {
+    try {
+        var id = req.params.id;
+        await Submission.findByIdAndDelete(id);
+        res.json({ success: true, message: '已拒绝' });
+    } catch (error) {
+        res.status(500).json({ error: error.message });
+    }
+});
+
+// 获取团员捆表
+app.get('/api/admin/bundle-table', async function(req, res) {
+    try {
+        const allocations = await Allocation.find();
+        const submissions = await Submission.find({ status: '已通过' });
 
         var bundleTable = [];
 
@@ -406,92 +419,35 @@ app.get('/api/admin/bundle-table', function(req, res) {
                     originalBundles: originalBundles,
                     pushType: submission ? submission.pushType : '未提交',
                     pushDetails: submission ? submission.pushDetails.map(d => d.productCode + ':' + d.quantity).join(', ') : '无',
-                    pushImages: submission && submission.pushImages ? submission.pushImages : [],  // 改为数组
+                    pushImages: submission && submission.pushImages ? submission.pushImages : [],
                     selfColdDetails: submission ? submission.selfColdDetails.map(d => d.productCode + ':' + d.quantity).join(', ') : '无',
-                    selfColdImages: submission && submission.selfColdImages ? submission.selfColdImages : [],  // 改为数组
+                    selfColdImages: submission && submission.selfColdImages ? submission.selfColdImages : [],
                     releaseBundles: releaseBundles,
                     finalBundles: finalBundles,
                     status: submission ? '已提交' : '待提交',
-                    allocationId: allocation.id
+                    allocationId: allocation._id
                 });
             }
         }
 
-        console.log('捆表返回条数:', bundleTable.length);
         res.json(bundleTable);
     } catch (error) {
         console.error('Bundle table error:', error);
         res.status(500).json({ error: error.message });
     }
 });
-// 获取待审核提交
-app.get('/api/admin/pending-submissions', function(req, res) {
-    try {
-        var pending = Submission.getPending();
-        res.json(pending);
-    } catch (error) {
-        res.status(500).json({ error: error.message });
-    }
-});
 
-// 审核通过
-app.post('/api/admin/approve-submission/:id', function(req, res) {
-    try {
-        var id = req.params.id;
-        var success = Submission.approve(id);
-        if (success) {
-            res.json({ success: true, message: '审核通过' });
-        } else {
-            res.status(404).json({ error: '记录不存在' });
-        }
-    } catch (error) {
-        res.status(500).json({ error: error.message });
-    }
-});
-
-// 拒绝提交
-app.delete('/api/admin/reject-submission/:id', function(req, res) {
-    try {
-        var id = req.params.id;
-        var success = Submission.reject(id);
-        if (success) {
-            res.json({ success: true, message: '已拒绝' });
-        } else {
-            res.status(404).json({ error: '记录不存在' });
-        }
-    } catch (error) {
-        res.status(500).json({ error: error.message });
-    }
-});
 // 清空数据库（测试用）
-app.post('/api/admin/clear-database', function(req, res) {
+app.post('/api/admin/clear-database', async function(req, res) {
     try {
         var confirmText = req.body.confirmText;
 
-        // 验证确认文本
         if (confirmText !== '我确定清空') {
             return res.status(400).json({ error: '确认文本不正确' });
         }
 
-        // 清空数据
-        const { Allocation, Submission } = require('./db');
-
-        // 直接操作数据库文件
-        const fs = require('fs');
-        const path = require('path');
-        const DB_FILE = path.join(__dirname, 'database.json');
-
-        // 创建空数据
-        const emptyData = {
-            allocations: [],
-            submissions: []
-        };
-
-        // 写入文件
-        fs.writeFileSync(DB_FILE, JSON.stringify(emptyData, null, 2));
-
-        // 重新加载 db 模块（可选，但建议重启服务）
-        console.log('数据库已清空');
+        await Allocation.deleteMany({});
+        await Submission.deleteMany({});
 
         res.json({ success: true, message: '数据库已清空' });
     } catch (error) {
