@@ -1,0 +1,133 @@
+{
+  "allocations": [
+    {
+      "id": "177195313743294t0p",
+      "group_text": "B",
+      "productCode": "C4",
+      "allocations": [
+        {
+          "cn": "loser",
+          "quantity": 19
+        }
+      ],
+      "createdAt": "2026-02-24T17:12:17.432Z",
+      "updatedAt": "2026-02-24T17:12:17.432Z"
+    }
+  ],
+  "submissions": [
+    {
+      "id": "17719532004343b5b1",
+      "cn": "loser",
+      "group_text": "B",
+      "pushType": "有效推车",
+      "pushDetails": [
+        {
+          "productCode": "A1",
+          "quantity": 20
+        },
+        {
+          "productCode": "A3",
+          "quantity": 11
+        }
+      ],
+      "selfColdDetails": [
+        {
+          "productCode": "C5",
+          "quantity": 2
+        },
+        {
+          "productCode": "B5",
+          "quantity": 20
+        }
+      ],
+      "pushImage": "1771953200429-407431702.jpg",
+      "selfColdImage": "1771953200430-159957051.jpg",
+      "status": "最新",
+      "createdAt": "2026-02-24T17:13:20.435Z"
+    },
+    {
+      "id": "1771954923183x78r9",
+      "cn": "loser",
+      "group_text": "B",
+      "pushType": "有效推车",
+      "pushDetails": [
+        {
+          "productCode": "A1",
+          "quantity": 20
+        }
+      ],
+      "selfColdDetails": [
+        {
+          "productCode": "C5",
+          "quantity": 2
+        }
+      ],
+      "pushImage": "1771954923176-311389419.jpg",
+      "selfColdImage": "1771954923179-23621730.jpg",
+      "status": "历史",
+      "createdAt": "2026-02-24T17:42:03.183Z"
+    },
+    {
+      "id": "17719551711600385f",
+      "cn": "loser",
+      "group_text": "B",
+      "pushType": "有效推车",
+      "pushDetails": [
+        {
+          "productCode": "A1",
+          "quantity": 20
+        },
+        {
+          "productCode": "B2",
+          "quantity": 2
+        }
+      ],
+      "selfColdDetails": [
+        {
+          "productCode": "C5",
+          "quantity": 2
+        }
+      ],
+      "pushImage": "1771955171154-554272581.jpg",
+      "selfColdImage": "1771955171156-100571763.jpg",
+      "status": "历史",
+      "createdAt": "2026-02-24T17:46:11.160Z"
+    },
+    {
+      "id": "1771955693300fzjl0",
+      "cn": "loser",
+      "group_text": "B",
+      "pushType": "有效推车",
+      "pushDetails": [
+        {
+          "productCode": "A1",
+          "quantity": 10
+        },
+        {
+          "productCode": "B2",
+          "quantity": 10
+        }
+      ],
+      "selfColdDetails": [
+        {
+          "productCode": "C5",
+          "quantity": 10
+        },
+        {
+          "productCode": "B5",
+          "quantity": 10
+        }
+      ],
+      "pushImages": [
+        "1771955693292-724453454.jpg",
+        "1771955693294-586905594.jpg"
+      ],
+      "selfColdImages": [
+        "1771955693295-318356573.jpg",
+        "1771955693297-721667469.jpg"
+      ],
+      "status": "已通过",
+      "createdAt": "2026-02-24T17:54:53.300Z"
+    }
+  ]
+}
